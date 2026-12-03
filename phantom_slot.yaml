@@ -1,0 +1,54 @@
+# Bind ONE emulated expansion slot to your own Home Assistant sensors.
+# ============================================================================
+# Include once per port you want to emulate (slots 0-5), from the node config
+# that also pulls in pecron-f5000-emulator.yaml:
+#
+#   packages:
+#     emulator: !include pecron-f5000-emulator.yaml
+#     pack0: !include
+#       file: phantom_slot.yaml
+#       vars:
+#         idx: "0"                         # expansion slot, 0-5
+#         soc:   sensor.mypack0_soc         # % (required)
+#         wh:    sensor.mypack0_capacity_wh # Wh capacity (required - drives SOC accounting)
+#         volts: sensor.mypack0_voltage     # V  (required)
+#         amps:  sensor.mypack0_current     # A, positive = charging (required)
+#         temp:  sensor.mypack0_temp        # degC (required)
+#
+# All five vars are required. If you lack one (e.g. per-pack temperature), point
+# it at any reasonable stand-in entity, or a template/number helper.
+#
+# The slot reports present as soon as its SOC entity first delivers a value, but
+# nothing is transmitted until you turn on the "Emulator Enable" switch.
+# SAFETY: the host averages every present pack's SOC into its combined SOC,
+# weighted by Wh. If the combined SOC falls below the unit's discharge limit it
+# cuts DC output. Report real SOC values, and never power the Atom from the DC
+# output you might cut.
+# ============================================================================
+
+sensor:
+  - platform: homeassistant
+    id: slot${idx}_soc
+    entity_id: ${soc}
+    on_value:
+      - lambda: 'id(p_soc)[${idx}] = (uint8_t) x; id(p_on)[${idx}] = true;'
+  - platform: homeassistant
+    id: slot${idx}_wh
+    entity_id: ${wh}
+    on_value:
+      - lambda: 'id(p_wh)[${idx}] = (uint16_t) x;'
+  - platform: homeassistant
+    id: slot${idx}_volts
+    entity_id: ${volts}
+    on_value:
+      - lambda: 'id(p_vmv)[${idx}] = (uint16_t) (x * 1000.0f);'
+  - platform: homeassistant
+    id: slot${idx}_amps
+    entity_id: ${amps}
+    on_value:
+      - lambda: 'id(p_dir)[${idx}] = x >= 0 ? 1 : 0; id(p_ca)[${idx}] = (uint16_t) (fabsf(x) * 100.0f);'
+  - platform: homeassistant
+    id: slot${idx}_temp
+    entity_id: ${temp}
+    on_value:
+      - lambda: 'id(p_tc)[${idx}] = (uint8_t) (x + 50.0f);'
