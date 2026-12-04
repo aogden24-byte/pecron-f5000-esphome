@@ -80,16 +80,43 @@ Full byte-level notes: [docs/protocol.md](docs/protocol.md).
 
 ## Known limits / open questions
 
-- The BMS exposes **status only**. A read-only probe sweep found no settings pages: it answers
-  only register numbers ending in `02` with length `0x32`, and always with the same two pages.
-- Unknown fields: page 03 bytes 42 and 43 (constant 19 / 36 so far). Byte 49 looks like a
-  discharged-charge counter (unconfirmed).
+- The BMS exposes **status only**. Probing found no settings pages: it answers only register
+  numbers ending in `02` with length `0x32`, an address sweep found only `FF` responding, and
+  JBD-native framing got no reply. Balance parameters are not reachable on this bus.
+- Page 03 bytes **42–43 are the pack's energy capacity in Wh** (decoded via emulation — see the
+  protocol notes). Bytes 48–49 look like a discharged-charge counter (unconfirmed).
 - The BMS balances during the top-of-charge hold at 56.76 V, apparently actively (highest cells
   down, lowest cell up) until the highest cells reach ~3.60 V. See the protocol notes.
 - **Current 2** reads about two thirds of the pack current at idle; possibly an
   auxiliary/DC branch. Unconfirmed.
-- No expansion pack has been captured yet. If you own one, a raw log with it connected
-  would be very welcome — open an issue.
+- No *real* expansion pack has been captured yet. Its behaviour was mapped instead by emulating
+  phantom packs (see below and the protocol notes); a raw log from a real pack is still welcome
+  — open an issue.
+
+## Phantom-pack emulator (active)
+
+`pecron-f5000-emulator.yaml` is an opt-in **active** variant: it does everything the passive
+monitor does and also **answers** expansion-slot polls, so the F5000 enumerates emulated packs
+whose SOC, Wh capacity, voltage, current and temperature you supply. Use it to present a
+third-party battery (driven by your own Home Assistant sensors) on an expansion port, or to
+inject test packs. Bind one slot per port with `phantom_slot.yaml`:
+
+```yaml
+substitutions:
+  device_name: my-pecron
+packages:
+  emulator: !include pecron-f5000-emulator.yaml
+  pack0: !include
+    file: phantom_slot.yaml
+    vars: { idx: "0", soc: sensor.mypack0_soc, wh: sensor.mypack0_wh,
+            volts: sensor.mypack0_voltage, amps: sensor.mypack0_current,
+            temp: sensor.mypack0_temp }
+```
+
+Turn on the **Emulator Enable** switch to transmit; up to six slots (0–5). The head unit
+computes combined SOC as a capacity-weighted mean, so **keep every emulated pack's SOC — and the
+resulting combined SOC — above the unit's discharge limit, or it will cut DC output.** Power the
+Atom from something other than that DC output. See `docs/protocol.md` for the full behaviour.
 
 ## Related
 
