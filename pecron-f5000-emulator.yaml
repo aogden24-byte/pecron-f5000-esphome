@@ -16,6 +16,8 @@
 # PULL AS A DECLARATION (minimal node config of your own):
 #   substitutions:
 #     device_name: my-pecron
+#     ota_password: ""                       # or your OTA password
+#     api_encryption_key: "BASE64_32BYTES"   # openssl rand -base64 32
 #   packages:
 #     emulator: !include pecron-f5000-emulator.yaml
 #     pack0: !include { file: phantom_slot.yaml, vars: { idx: "0",
@@ -23,8 +25,9 @@
 #            volts: sensor.mypack0_voltage, amps: sensor.mypack0_current,
 #            temp: sensor.mypack0_temp } }
 #   # ...one pack<N> line per port you want to emulate (slots 0-5).
-# Provide wifi_ssid / wifi_password / ota_password / api_encryption_key in
-# secrets.yaml.
+# Provide wifi_ssid / wifi_password in secrets.yaml; set ota_password and
+# api_encryption_key as substitutions in your node config (above), so this
+# package needs no secret names of its own beyond wifi.
 #
 # SAFETY: the head unit computes its combined SOC as a capacity-weighted mean,
 # Sum(SOC*Wh)/Sum(Wh), over the host pack plus every present phantom. If that
@@ -43,6 +46,11 @@
 
 substitutions:
   device_name: pecron-emulator
+  # Set these in the node config that pulls this package. ota_password may be
+  # empty (no OTA password); api_encryption_key is 32-byte base64 — generate
+  # one with: openssl rand -base64 32
+  ota_password: ""
+  api_encryption_key: ""
 
 esphome:
   name: ${device_name}
@@ -73,11 +81,11 @@ wifi:
 
 ota:
   - platform: esphome
-    password: !secret ota_password
+    password: ${ota_password}
 
 api:
   encryption:
-    key: !secret api_encryption_key
+    key: ${api_encryption_key}
 
 logger:
   level: INFO
