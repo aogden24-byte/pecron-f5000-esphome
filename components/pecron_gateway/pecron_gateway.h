@@ -30,7 +30,10 @@
 #include <esp_gatt_defs.h>
 #include <mbedtls/aes.h>
 #include <mbedtls/sha256.h>
-#include <WiFi.h>
+
+#include <lwip/sockets.h>
+#include <fcntl.h>
+#include <cerrno>
 
 #include <array>
 #include <string>
@@ -137,9 +140,25 @@ class PecronGateway : public Component, public ble_client::BLEClientNode {
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
   void setup() override {
-    this->server_ = new WiFiServer(this->tcp_port_);
-    this->server_->begin();
-    this->server_->setNoDelay(true);
+    this->listen_fd_ = socket(AF_INET, SOCK_STREAM, 0);
+    if (this->listen_fd_ < 0) {
+      ESP_LOGE(TAG, "socket() failed");
+      return;
+    }
+    int yes = 1;
+    setsockopt(this->listen_fd_, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    struct sockaddr_in addr = {};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons(this->tcp_port_);
+    if (bind(this->listen_fd_, (struct sockaddr *) &addr, sizeof(addr)) < 0) {
+      ESP_LOGE(TAG, "bind(:%u) failed", this->tcp_port_);
+      close(this->listen_fd_);
+      this->listen_fd_ = -1;
+      return;
+    }
+    listen(this->listen_fd_, 1);
+    fcntl(this->listen_fd_, F_SETFL, O_NONBLOCK);
     ESP_LOGI(TAG, "TTLV TCP server listening on :%u", this->tcp_port_);
   }
 
@@ -345,25 +364,44 @@ class PecronGateway : public Component, public ble_client::BLEClientNode {
 
   // ---- TCP (HA side) -----------------------------------------------------
 
+  void close_client_() {
+    if (this->client_fd_ >= 0) {
+      close(this->client_fd_);
+      this->client_fd_ = -1;
+    }
+  }
+
   void drive_tcp_() {
-    if (this->server_ == nullptr) return;
-    if (!this->client_ || !this->client_.connected()) {
-      WiFiClient c = this->server_->available();
-      if (c) {
-        this->client_ = c;
-        this->client_.setNoDelay(true);
+    if (this->listen_fd_ < 0) return;
+    // Accept one client (the integration) when we don't already have one.
+    if (this->client_fd_ < 0) {
+      int fd = accept(this->listen_fd_, nullptr, nullptr);
+      if (fd >= 0) {
+        fcntl(fd, F_SETFL, O_NONBLOCK);
+        int one = 1;
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+        this->client_fd_ = fd;
         this->tcp_rx_.clear();
         this->tcp_logged_in_ = false;
         ESP_LOGI(TAG, "HA client connected");
       }
     }
-    if (!this->client_ || !this->client_.connected()) return;
+    if (this->client_fd_ < 0) return;
 
     uint8_t b[256];
-    while (this->client_.available() > 0) {
-      int n = this->client_.read(b, sizeof(b));
-      if (n <= 0) break;
-      this->tcp_rx_.feed(b, n);
+    while (true) {
+      int n = recv(this->client_fd_, b, sizeof(b), 0);
+      if (n > 0) {
+        this->tcp_rx_.feed(b, n);
+        continue;
+      }
+      if (n == 0) {  // peer closed
+        this->close_client_();
+        return;
+      }
+      if (errno != EWOULDBLOCK && errno != EAGAIN)
+        this->close_client_();  // real error: drop the dead socket
+      break;  // n < 0: would-block (normal) or error handled above
     }
     std::vector<uint8_t> raw;
     while (this->tcp_rx_.next(raw)) {
@@ -375,8 +413,8 @@ class PecronGateway : public Component, public ble_client::BLEClientNode {
   }
 
   void send_ha_(const std::vector<uint8_t> &frame) {
-    if (this->client_ && this->client_.connected())
-      this->client_.write(frame.data(), frame.size());
+    if (this->client_fd_ >= 0)
+      send(this->client_fd_, frame.data(), frame.size(), 0);
   }
 
   void handle_ha_frame_(uint16_t cmd, const std::vector<uint8_t> &payload) {
@@ -632,8 +670,8 @@ class PecronGateway : public Component, public ble_client::BLEClientNode {
   bool have_data_ = false;
 
   // TCP/HA state
-  WiFiServer *server_ = nullptr;
-  WiFiClient client_;
+  int listen_fd_ = -1;
+  int client_fd_ = -1;
   Reassembler tcp_rx_;
   std::array<uint8_t, 16> ha_iv_{};
   bool tcp_logged_in_ = false;
