@@ -1,0 +1,52 @@
+# PECRON F5000 BLE -> local-TCP GATEWAY (package)
+# ============================================================================
+# Runs on the same Atom as the RS485 emulator. Connects to the F5000 over BLE,
+# subscribes for INDICATIONS (CCCD 0x0002 - the thing Home Assistant's bleak
+# can't do on Linux), pulls the full station status, and re-serves it on TCP
+# :6607 in the Pecron local protocol. Point the Pecron Plus integration's
+# Wi-Fi/TCP transport at this device's IP and it reads real data - no cloud,
+# no proxy indicate problem.
+#
+# ADD TO YOUR NODE CONFIG (alongside the emulator package):
+#   substitutions:
+#     pecron_station_mac: "F8:D8:11:7C:92:91"   # the F5000's BLE MAC
+#     pecron_auth_key:    "<32 hex chars>"       # the device local key, 16 bytes
+#   packages:
+#     emulator: !include pecron-f5000-emulator.yaml
+#     gateway:  !include pecron-f5000-gateway.yaml
+#
+# Then in Home Assistant: Pecron Plus -> Configure -> set this Atom's IP as the
+# station host and priority_1 = tcp (the integration already fetched the same
+# auth key from the cloud, so its handshake with this gateway succeeds).
+#
+# NOTE: BLE is single-client. While this gateway holds the F5000's BLE link,
+# nothing else (phone app, HA direct BLE) can connect at the same time.
+# ============================================================================
+
+substitutions:
+  pecron_station_mac: "F8:D8:11:7C:92:91"
+  pecron_auth_key: ""          # REQUIRED: 32 hex chars. Override in node config.
+  pecron_tcp_port: "6607"
+  pecron_read_interval: "20s"
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/aogden24-byte/pecron-f5000-esphome
+      ref: ble-gateway
+    components: [pecron_gateway]
+    refresh: always
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: true
+
+ble_client:
+  - mac_address: ${pecron_station_mac}
+    id: pecron_ble
+
+pecron_gateway:
+  ble_client_id: pecron_ble
+  auth_key: ${pecron_auth_key}
+  tcp_port: ${pecron_tcp_port}
+  read_interval: ${pecron_read_interval}
