@@ -140,25 +140,25 @@ class PecronGateway : public Component, public ble_client::BLEClientNode {
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
   void setup() override {
-    this->listen_fd_ = socket(AF_INET, SOCK_STREAM, 0);
+    this->listen_fd_ = lwip_socket(AF_INET, SOCK_STREAM, 0);
     if (this->listen_fd_ < 0) {
       ESP_LOGE(TAG, "socket() failed");
       return;
     }
     int yes = 1;
-    setsockopt(this->listen_fd_, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    lwip_setsockopt(this->listen_fd_, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
     struct sockaddr_in addr = {};
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port = htons(this->tcp_port_);
-    if (bind(this->listen_fd_, (struct sockaddr *) &addr, sizeof(addr)) < 0) {
+    addr.sin_addr.s_addr = lwip_htonl(INADDR_ANY);
+    addr.sin_port = lwip_htons(this->tcp_port_);
+    if (lwip_bind(this->listen_fd_, (struct sockaddr *) &addr, sizeof(addr)) < 0) {
       ESP_LOGE(TAG, "bind(:%u) failed", this->tcp_port_);
-      close(this->listen_fd_);
+      lwip_close(this->listen_fd_);
       this->listen_fd_ = -1;
       return;
     }
-    listen(this->listen_fd_, 1);
-    fcntl(this->listen_fd_, F_SETFL, O_NONBLOCK);
+    lwip_listen(this->listen_fd_, 1);
+    lwip_fcntl(this->listen_fd_, F_SETFL, O_NONBLOCK);
     ESP_LOGI(TAG, "TTLV TCP server listening on :%u", this->tcp_port_);
   }
 
@@ -366,7 +366,7 @@ class PecronGateway : public Component, public ble_client::BLEClientNode {
 
   void close_client_() {
     if (this->client_fd_ >= 0) {
-      close(this->client_fd_);
+      lwip_close(this->client_fd_);
       this->client_fd_ = -1;
     }
   }
@@ -375,11 +375,11 @@ class PecronGateway : public Component, public ble_client::BLEClientNode {
     if (this->listen_fd_ < 0) return;
     // Accept one client (the integration) when we don't already have one.
     if (this->client_fd_ < 0) {
-      int fd = accept(this->listen_fd_, nullptr, nullptr);
+      int fd = lwip_accept(this->listen_fd_, nullptr, nullptr);
       if (fd >= 0) {
-        fcntl(fd, F_SETFL, O_NONBLOCK);
+        lwip_fcntl(fd, F_SETFL, O_NONBLOCK);
         int one = 1;
-        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+        lwip_setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
         this->client_fd_ = fd;
         this->tcp_rx_.clear();
         this->tcp_logged_in_ = false;
@@ -390,7 +390,7 @@ class PecronGateway : public Component, public ble_client::BLEClientNode {
 
     uint8_t b[256];
     while (true) {
-      int n = recv(this->client_fd_, b, sizeof(b), 0);
+      int n = lwip_recv(this->client_fd_, b, sizeof(b), 0);
       if (n > 0) {
         this->tcp_rx_.feed(b, n);
         continue;
@@ -414,7 +414,7 @@ class PecronGateway : public Component, public ble_client::BLEClientNode {
 
   void send_ha_(const std::vector<uint8_t> &frame) {
     if (this->client_fd_ >= 0)
-      send(this->client_fd_, frame.data(), frame.size(), 0);
+      lwip_send(this->client_fd_, frame.data(), frame.size(), 0);
   }
 
   void handle_ha_frame_(uint16_t cmd, const std::vector<uint8_t> &payload) {
