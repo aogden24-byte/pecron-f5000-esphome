@@ -33,7 +33,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/aogden24-byte/pecron-f5000-esphome
-      ref: ble-gateway
+      ref: 1b2b222
     components: [pecron_gateway]
     refresh: always
 
