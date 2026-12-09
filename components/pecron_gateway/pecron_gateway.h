@@ -202,19 +202,26 @@ class PecronGateway : public Component, public ble_client::BLEClientNode {
       case ESP_GATTC_REG_FOR_NOTIFY_EVT: {
         // The point of the whole component: subscribe INDICATE (0x0002), which
         // bleak-on-Linux will not do for this notify+indicate characteristic.
+        ESP_LOGI(TAG, "register-for-notify status=%d; writing indicate CCCD to 0x%04x",
+                 param->reg_for_notify.status, this->cccd_handle_);
         uint8_t ind_en[2] = {0x02, 0x00};
-        esp_ble_gattc_write_char_descr(gattc_if, this->parent()->get_conn_id(), this->cccd_handle_,
-                                       sizeof(ind_en), ind_en, ESP_GATT_WRITE_TYPE_RSP,
-                                       ESP_GATT_AUTH_REQ_NONE);
+        esp_err_t rc = esp_ble_gattc_write_char_descr(
+            gattc_if, this->parent()->get_conn_id(), this->cccd_handle_, sizeof(ind_en), ind_en,
+            ESP_GATT_WRITE_TYPE_RSP, ESP_GATT_AUTH_REQ_NONE);
+        ESP_LOGI(TAG, "CCCD write call rc=%d", rc);
         break;
       }
 
       case ESP_GATTC_WRITE_DESCR_EVT:
         // CCCD written -> begin the handshake.
+        ESP_LOGI(TAG, "CCCD write done status=%d handle=0x%04x; starting handshake",
+                 param->write.status, param->write.handle);
         this->start_handshake_(gattc_if);
         break;
 
       case ESP_GATTC_NOTIFY_EVT: {
+        ESP_LOGI(TAG, "notify handle=0x%04x len=%u is_notify=%d", param->notify.handle,
+                 param->notify.value_len, param->notify.is_notify);
         if (param->notify.handle != this->char_handle_) break;
         this->rx_.feed(param->notify.value, param->notify.value_len);
         this->last_rx_ms_ = millis();
@@ -274,6 +281,8 @@ class PecronGateway : public Component, public ble_client::BLEClientNode {
       uint16_t cmd;
       std::vector<uint8_t> payload;
       if (!parse_frame_(raw, cmd, payload)) continue;
+      ESP_LOGI(TAG, "rx cmd 0x%04x len %u (state %d)", cmd, (unsigned) payload.size(),
+               (int) this->station_);
 
       // Relay the station's reply to a forwarded control write as the ack HA
       // is waiting on.
@@ -300,6 +309,7 @@ class PecronGateway : public Component, public ble_client::BLEClientNode {
         this->chunks_building_.clear();
         this->phase_start_ms_ = millis();
         this->last_rx_ms_ = millis();
+        ESP_LOGI(TAG, "login ok; sending 0x0011 read");
         this->write_char_(gattc_if, build_frame_(CMD_READ, {}));
       } else if (this->station_ == StationState::READING &&
                  (cmd == CMD_REPORT || cmd == CMD_ACK || cmd == CMD_REPORT_ALT)) {
